@@ -616,6 +616,9 @@ static void ResourceLoop_runResource(ResourceLoop_t* loop,
     // Csak a vart esemenymaszkra illeszkedo bitek juthatnak el a callbackig.
     // Mas callback-indito ok (pl. timer vagy STOP) nem szivarogtathat at
     // nem vart alkalmazasi esemenyeket.
+    // Minden futas uj varakozasi beallitassal indul. Az elozo callback
+    // altal kert rovid kesleltetes igy csak egy ebredest utemez. A kovetkezo
+    // hataridot es esemenymaszkot az aktualis callback adhatja meg.
     loopControl->events = matchedEvents;
     loopControl->timed = timed;
     loopControl->waitedEvents = 0U;
@@ -687,35 +690,17 @@ static void ResourceLoop_runResource(ResourceLoop_t* loop,
                                                   controlEvents);
                         return;
                     }
-
-                    if (loopControl->waitTime != 0U)
-                    {
-                        // Van megadva (startFunc alatt) idozites a loop
-                        // elso futasaig. El kell inditani emiatt az idozitest
-                        ResourceLoop_scheduleTimer(loop, resource);
-                        // Amig fut az idozites, addig nincs mit tenni.
-                        return;
-                    }
-
-                    // Mivel 0 van megadva idonek, igy azt mondhatja, hogy a
-                    // loop futasa idozitve lett.
-                    // Ezt jelzi a control objektumban.
-                    loopControl->timed = true;
-                    break;
                 }
 
+                // A startFunc az elso korig adhat meg varakozast.
                 if (loopControl->waitTime != 0U)
                 {
-                    // Van megadva (startFunc alatt) idozites a loop
-                    // elso futasaig. El kell inditani emiatt az idozitest
                     ResourceLoop_scheduleTimer(loop, resource);
-                    // Amig fut az idozites, addig nincs mit tenni.
                     return;
                 }
 
-                // Mivel 0 van megadva idonek, igy azt mondhatja, hogy a
-                // loop futasa idozitve lett.
-                // Ezt jelzi a control objektumban.
+                // A loopFunc mar a kovetkezo kor varakozasat allithatja be.
+                loopControl->waitTime = portMAX_DELAY;
                 loopControl->timed = true;
                 break;
 
@@ -787,7 +772,8 @@ static void ResourceLoop_runResource(ResourceLoop_t* loop,
                 // A tovabbi korokben az errorLoopFunc folytatja a nem blokkolo
                 // lezarast.
                 loopExtension->loopErrorCleared =
-                    loopExtension->loopStopPending;
+                    (loopExtension->loopStopPending) ||
+                    ((controlEvents & RESOURCE_LOOP_EVENT_STOP) != 0U);
                 loopExtension->loopStopPending = false;
                 loopControl->errorClosed = false;
                 loopControl->waitTime = 0U;
@@ -802,6 +788,18 @@ static void ResourceLoop_runResource(ResourceLoop_t* loop,
                         resource->callbackData,
                         loopControl);
                 }
+
+                // A STOP kerest kesleltetett elso kor eseten is megorizzuk.
+                if ((loopControl->waitTime != 0U) &&
+                    (!loopControl->errorClosed))
+                {
+                    ResourceLoop_scheduleTimer(loop, resource);
+                    return;
+                }
+
+                // Az errorLoopFunc mar a kovetkezo kort idozitheti.
+                loopControl->waitTime = portMAX_DELAY;
+                loopControl->timed = true;
                 break;
         }
     }
